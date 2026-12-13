@@ -43,6 +43,7 @@ flowchart LR
     ├── bch8_fix.c                 # Офлайн-декодер Amlogic AXG BCH-8 ECC (GF(2^14), poly 0x402b)
     ├── ubiattach.c                # Статический aarch64 ubiattach для initramfs
     ├── nanddump.S                 # Низкоуровневый EL3 NFC дампер страниц NAND
+    ├── dump_nand.py               # Host-скрипт снятия полного дампа NAND или области tpl по BootROM USB
     ├── nand_diag.S / .py          # EL3 диагностика NAND (RESET + STATUS + READ_ID)
     └── payload/
         └── S89usbgadget.sh        # Init-скрипт автозапуска Dropbear SSH в OverlayFS

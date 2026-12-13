@@ -53,11 +53,26 @@ local/
 
 ## Шаг 2. Снятие полного бэкапа NAND и извлечение `tpl_clean.bin`
 
-Перед любыми операциями **обязательно** снимите и сохраните полный сырой дамп NAND в `dumps/nand_full.bin` (123 000+ страниц × 4352 Б ≈ 510.5 МиБ; см. `tools/nanddump.S` и `docs/HARDWARE.md`).
+Перед любыми операциями **обязательно** снимите и сохраните полный сырой дамп NAND (131 072 страницы × 4352 Б ≈ 544 МиБ; `tools/dump_nand.py` автоматически собирает `tools/nanddump.S` в `@AML`-образ, читает страницы чанками в DRAM, проверяет маркер `0xdeadbeef` и выгружает на хост):
+
+```bash
+# Полный сырой дамп всего чипа NAND (512 МиБ + OOB/ECC):
+sudo python3 tools/dump_nand.py -o dumps/nand_full.bin
+
+# Если процесс прервался — продолжить с последнего сохранённого чанка:
+sudo python3 tools/dump_nand.py --resume -o dumps/nand_full.bin
+```
+
+> **Быстрый старт (только `bootloader + reserved + tpl`):** если сначала хочется быстро вытащить `tpl_clean.bin` (25.5 МиБ, 1 проход) и уже затем снять полный пораздельный бэкап `mtd0..mtd8` из RAM-Linux (в нём ничего не пишется в NAND), можно выполнить:
+> ```bash
+> sudo python3 tools/dump_nand.py --tpl-only -o dumps/nand_tpl.bin
+> ```
+> При отсутствии `local/update-tool/update` скрипт автоматически переключится на чтение через EP0 (`--ep0`, медленнее, но работает только через `amlusb.py`).
 
 Извлеките 100% чистый вендорский FIP (`BL30 + BL31 + U-Boot 2015.01`) голосованием 2-из-3 по трём резервным копиям раздела `tpl` (страницы 4096, 4608, 5632):
 ```bash
 python3 tools/extract_tpl.py dumps/nand_full.bin local/extracted/tpl_clean.bin
+# (или dumps/nand_tpl.bin, если снимали с --tpl-only)
 ```
 Скрипт снимет чередующиеся 16 Б OOB/ECC с каждых 512 Б, исправит единичные сырые битфлипы голосованием 2-из-3 и проверит сигнатуру FIP TOC (`0xAA640001`).
 
