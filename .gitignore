@@ -1,0 +1,24 @@
+# Local backups, vendor blobs, toolchains, local apps, and generated keys (NEVER commit)
+dumps/
+local/
+apps/
+
+# Build outputs & caches
+__pycache__/
+*.pyc
+*.o
+*.bin
+*.img
+*.dtb
+*.cpio
+*.cpio.gz
+*.wad
+build*/
+
+# Private keys & credentials
+*host_key*
+*.pem
+*.key
+authorized_keys
+shadow*
+root_hash*
