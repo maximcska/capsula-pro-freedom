@@ -1,11 +1,11 @@
 /dts-v1/;
 
 / {
-	compatible = "vk,capsula-mini", "amlogic,a113d", "amlogic,meson-axg";
+	compatible = "vk,capsula-pro", "amlogic,a113d", "amlogic,meson-axg";
 	interrupt-parent = <0x01>;
 	#address-cells = <0x02>;
 	#size-cells = <0x02>;
-	model = "VK Capsula Mini (Amlogic A113X)";
+	model = "VK Capsula Pro (Amlogic A113D)";
 
 	audio-controller-0 {
 		compatible = "amlogic,axg-tdm-iface";
@@ -352,20 +352,6 @@
 					#gpio-cells = <0x02>;
 					gpio-ranges = <0x1b 0x00 0x00 0x56>;
 					phandle = <0x25>;
-
-					front-panel-enable-hog {
-						gpio-hog;
-						gpios = <0x04 0x00>;
-						output-high;
-						line-name = "front-panel-enable";
-					};
-
-					amp-enable-hog {
-						gpio-hog;
-						gpios = <0x2c 0x00>;
-						output-high;
-						line-name = "amp-enable";
-					};
 				};
 
 				i2c0 {
@@ -2266,11 +2252,13 @@
 						partition@3800000 {
 							label = "system_a";
 							reg = <0x3800000 0x7800000>;
+							read-only;
 						};
 
 						partition@b000000 {
 							label = "system_b";
 							reg = <0xb000000 0x7800000>;
+							read-only;
 						};
 
 						partition@12800000 {

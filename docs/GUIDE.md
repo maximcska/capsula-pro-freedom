@@ -102,7 +102,7 @@ python3 tools/build_nand_ramboot.py --password-hash "$HASH"
 1. Сгенерирует уникальный ED25519 host-ключ Dropbear в `local/ramboot/dropbear_ed25519_host_key` (если его ещё нет).
 2. Скомпилирует статический aarch64 `ubiattach` из `tools/ubiattach.c`.
 3. Соберёт `local/ramboot/initramfs-nand.cpio.gz` (добавит симлинк `/init -> capsula-ram-init`, снимет блокировку `check_storage`, положит `/sbin/ubiattach` и `/payload/*`).
-4. Обновит `linux,initrd-end` в `dts/pro-nand.dts` и скомпилирует `local/ramboot/pro-nand.dtb` (с включённым NFC, удалённым `nand_rb0` и точными 9 разделами Capsula Pro, где `bootloader..boot_b` помечены `read-only`).
+4. Обновит `linux,initrd-end` в `dts/pro-nand.dts` и скомпилирует `local/ramboot/pro-nand.dtb` (с включённым NFC, удалённым `nand_rb0` и точными 9 разделами Capsula Pro, где все системные разделы `bootloader..system_b` помечены `read-only` — запись разрешена только в `mtd8 data`).
 
 ---
 
@@ -120,6 +120,19 @@ sudo python3 tools/go_nand.py
 5. На хосте появится USB-консоль **`/dev/ttyACM0`** с root-шеллом (`uid=0`), и скрипт выведет `/proc/mtd`.
 
 Убедитесь, что в `/proc/mtd` видны все 9 разделов (`mtd0 bootloader` .. `mtd8 data`) с `erasesize = 00040000` (256 КиБ).
+
+> **ОБЯЗАТЕЛЬНАЯ ПРОВЕРКА БЕЗОПАСНОСТИ ПЕРЕД ЗАПИСЬЮ:**
+> Перед выполнением `ubiattach` проверьте на колонке (через `/dev/ttyACM0`):
+> ```sh
+> /bin/busybox dmesg | /bin/busybox grep -iE "nand|mtd|ecc|bad"
+> /bin/busybox cat /proc/mtd
+> ```
+> **НЕ монтируйте и НЕ пишите в `mtd8`, если:**
+> - модель/ID NAND отличается от `Toshiba/Kioxia TC58NVG2S0H` (`98dc902676160800`, 512 МиБ, `erasesize = 00040000`);
+> - в `dmesg` сыпятся ошибки `ECC failed` или десятки ложных `bad blocks` (признак другой ECC-геометрии или грязного контакта `I/O5`);
+> - вы не проверили разметку разделов по собственному `vendor.dtb` из снятого дампа NAND (таблица в `dts/pro-nand.dts` жёстко задана под 512 МиБ `data @ 0x12800000`).
+>
+> При несовпадении просто обесточьте колонку — до `ubiattach` на флешку не записано ни одного байта.
 
 ---
 
