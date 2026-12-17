@@ -25,6 +25,16 @@ _lib.libusb_control_transfer.argtypes = [
     ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint,
 ]
 _lib.libusb_control_transfer.restype = ctypes.c_int
+_lib.libusb_bulk_transfer.argtypes = [
+    ctypes.c_void_p, ctypes.c_uint8,
+    ctypes.c_void_p, ctypes.c_int,
+    ctypes.POINTER(ctypes.c_int), ctypes.c_uint,
+]
+_lib.libusb_bulk_transfer.restype = ctypes.c_int
+_lib.libusb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_lib.libusb_claim_interface.restype = ctypes.c_int
+_lib.libusb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_lib.libusb_release_interface.restype = ctypes.c_int
 
 
 class AmlUSB:
@@ -42,9 +52,13 @@ class AmlUSB:
         if not dev:
             raise RuntimeError("Amlogic 1b8e:c003 not found")
         self.dev = ctypes.c_void_p(dev)
+        self._claimed = (_lib.libusb_claim_interface(self.dev, 0) == 0)
 
     def close_dev(self):
         if self.dev:
+            if getattr(self, "_claimed", False):
+                _lib.libusb_release_interface(self.dev, 0)
+                self._claimed = False
             _lib.libusb_close(self.dev)
             self.dev = None
 
@@ -95,6 +109,67 @@ class AmlUSB:
             chunk = self.ctrl_in(0x02, (addr >> 16) & 0xFFFF, addr & 0xFFFF, 64, timeout=2000)
             out += chunk[:n]
             addr += 64
+        return bytes(out)
+
+    def bulk_in(self, ep, length, timeout=5000):
+        buf = (ctypes.c_ubyte * length)()
+        transferred = ctypes.c_int(0)
+        rc = _lib.libusb_bulk_transfer(self.dev, ep, buf, length, ctypes.byref(transferred), timeout)
+        if rc != 0:
+            raise RuntimeError(f"bulk_in ep=0x{ep:02x} len={length} err={rc}")
+        return bytes(buf[:transferred.value])
+
+    def read_bulk_mem(self, addr, length, progress=None):
+        """High-speed BootROM bulk DRAM read via REQ_RD_LARGE_MEM (0x12) + bulk IN EP 0x81.
+
+        Uses 64 KiB chunks of 4 KiB blocks (same wire format as Amlogic `update dump`),
+        falling back to EP0 `read_mem` only for any sub-512-byte tail.
+        """
+        EP_IN = 0x81
+        REQ_RD_LARGE_MEM = 0x12
+        CHUNK = 0x10000     # 64 KiB per 0x12 command
+        BLOCK_MAX = 0x1000  # 4 KiB
+        BLOCK_MIN = 0x200   # 512 B HS bulk MPS
+
+        out = bytearray()
+        cur = addr
+        end = addr + length
+        seq = 0
+        while cur < end:
+            left = end - cur
+            if left >= CHUNK:
+                n, block = CHUNK, BLOCK_MAX
+            elif left >= BLOCK_MAX:
+                n, block = left - (left % BLOCK_MAX), BLOCK_MAX
+            elif left >= BLOCK_MIN:
+                n, block = left - (left % BLOCK_MIN), BLOCK_MIN
+            else:
+                out += self.read_mem(cur, left)
+                cur += left
+                if progress:
+                    progress(len(out), length)
+                break
+
+            seq += 1
+            setup = struct.pack("<IIII", cur, n, 0, seq)
+            self.ctrl_out(REQ_RD_LARGE_MEM, block, n // block, setup, timeout=5000)
+
+            got_total = 0
+            empty = 0
+            while got_total < n:
+                part = self.bulk_in(EP_IN, n - got_total, timeout=5000)
+                if not part:
+                    empty += 1
+                    if empty > 5:
+                        raise RuntimeError(f"bulk IN stalled at 0x{cur + got_total:08x}")
+                    continue
+                empty = 0
+                out += part
+                got_total += len(part)
+
+            cur += n
+            if progress:
+                progress(len(out), length)
         return bytes(out)
 
     def run(self, addr, flags=0x10):

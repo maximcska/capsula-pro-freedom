@@ -67,7 +67,7 @@ sudo python3 tools/dump_nand.py --resume -o dumps/nand_full.bin
 > ```bash
 > sudo python3 tools/dump_nand.py --tpl-only -o dumps/nand_tpl.bin
 > ```
-> При отсутствии `local/update-tool/update` скрипт автоматически переключится на чтение через EP0 (`--ep0`, медленнее, но работает только через `amlusb.py`).
+> Выгрузка из DRAM идёт напрямую через высокоскоростной BootROM USB Bulk IN (`0x12` + `EP 0x81`, реализовано в `tools/amlusb.py`) со сверкой начала/конца каждого чанка по EP0 — внешний бинарник `update` для снятия дампа не требуется.
 
 Извлеките 100% чистый вендорский FIP (`BL30 + BL31 + U-Boot 2015.01`) голосованием 2-из-3 по трём резервным копиям раздела `tpl` (страницы 4096, 4608, 5632):
 ```bash

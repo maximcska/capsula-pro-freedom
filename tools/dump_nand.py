@@ -38,8 +38,6 @@ PARAM_ADDR = 0xFFFCC100  # Never use 0xFFFCFF00 (causes BootROM timeout)
 COMPLETION_MARKER = 0xDEADBEEF
 
 TOOLCHAIN_BIN = os.path.join(REPO_ROOT, "local", "toolchain", "bin")
-UP_BIN = os.path.join(REPO_ROOT, "local", "update-tool", "update")
-UP_LIB = os.path.join(REPO_ROOT, "local", "update-tool", "stock-root", "bin", "x86_64")
 
 
 def find_tool(names):
@@ -85,36 +83,6 @@ def wait_for_bootrom(timeout_s: float = 60.0) -> AmlUSB:
     raise RuntimeError(f"Timed out waiting for BootROM (1b8e:c003) after {timeout_s:.0f}s")
 
 
-def read_dram_bulk_update(addr: int, total_len: int) -> bytes:
-    """Fast bulk read from DRAM in BootROM mode via Amlogic `update read <len> <addr> <file>`."""
-    env = dict(os.environ, LD_LIBRARY_PATH=UP_LIB)
-    sub_chunk = 4 * 1024 * 1024  # 4 MiB per USB read call
-    out = bytearray()
-    with tempfile.TemporaryDirectory() as td:
-        tmpf = os.path.join(td, "part.bin")
-        off = 0
-        while off < total_len:
-            n = min(sub_chunk, total_len - off)
-            cur_addr = addr + off
-            r = subprocess.run(
-                [UP_BIN, "read", hex(n), hex(cur_addr), tmpf],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            if r.returncode != 0:
-                raise RuntimeError(
-                    f"update read failed at 0x{cur_addr:08x} len=0x{n:x}: {(r.stdout + r.stderr).strip()}"
-                )
-            part = open(tmpf, "rb").read()
-            if len(part) != n:
-                raise RuntimeError(f"short read at 0x{cur_addr:08x}: got {len(part)} B, expected {n} B")
-            out += part
-            off += n
-    return bytes(out)
-
-
 def dump_chunk(
     aml_img: bytes,
     start_page: int,
@@ -147,14 +115,31 @@ def dump_chunk(
             f"Completion marker mismatch at 0x{marker_addr:08x}: got 0x{marker:08x}, expected 0x{COMPLETION_MARKER:08x}"
         )
 
-    # 3. Read raw pages back to host
-    if use_ep0:
-        data = u2.read_mem(DRAM_DST, byte_len)
-        u2.close()
-        return data
+    # 3. Read raw pages back to host via high-speed BootROM bulk IN (0x12 + EP 0x81)
+    try:
+        if use_ep0:
+            data = u2.read_mem(DRAM_DST, byte_len)
+        else:
+            last_pct = [-1]
 
-    u2.close()
-    return read_dram_bulk_update(DRAM_DST, byte_len)
+            def on_prog(done, total):
+                p = (done * 100) // total
+                if p >= last_pct[0] + 10 or done == total:
+                    last_pct[0] = p
+                    print(f"\r    USB bulk read: {done / 1048576:5.1f} / {total / 1048576:.1f} MiB ({p:3d}%)", end="", flush=True)
+
+            data = u2.read_bulk_mem(DRAM_DST, byte_len, progress=on_prog)
+            print("", flush=True)
+
+            # Spot-check start and end 64 bytes against EP0 control read
+            head_ep0 = u2.read_mem(DRAM_DST, 64)
+            tail_off = max(0, byte_len - 64)
+            tail_ep0 = u2.read_mem(DRAM_DST + tail_off, 64)
+            if data[:64] != head_ep0 or data[tail_off:tail_off + 64] != tail_ep0:
+                raise RuntimeError("Bulk-read spot check mismatch against EP0 read_mem")
+        return data
+    finally:
+        u2.close()
 
 
 def main():
@@ -187,7 +172,7 @@ def main():
     ap.add_argument(
         "--ep0",
         action="store_true",
-        help="Use pure amlusb EP0 read_mem instead of `local/update-tool/update read` (slower, no update binary needed)",
+        help="Use pure EP0 control read_mem (0x02) instead of bulk IN (0x12 + EP 0x81) — much slower",
     )
     ap.add_argument(
         "--build-only",
@@ -206,9 +191,6 @@ def main():
         return
 
     use_ep0 = args.ep0
-    if not use_ep0 and not (os.path.isfile(UP_BIN) and os.access(UP_BIN, os.X_OK)):
-        print(f"[!] {UP_BIN} not found; falling back to slower EP0 read_mem (--ep0)", flush=True)
-        use_ep0 = True
 
     total_pages = TPL_END_PAGE if args.tpl_only else (args.pages if args.pages is not None else TOTAL_PAGES)
     end_page = args.start_page + total_pages
