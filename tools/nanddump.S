@@ -48,6 +48,19 @@ _start:
     movk w2, #0x8000, lsl #16
     str w2, [x1, #0x00]
 
+    // Send NAND RESET (CLE 0xFF) + ~5ms wait so chip exits any wedged state after BootROM pin short
+    movz w2, #0x78ff
+    movk w2, #0x0001, lsl #16
+    str w2, [x1, #0x00]
+    movz w2, #0x38ff
+    movk w2, #0x0003, lsl #16
+    str w2, [x1, #0x00]
+    str w2, [x1, #0x00]
+    movz x8, #0x0000
+    movk x8, #0x0040, lsl #16
+1:  subs x8, x8, #1
+    b.ne 1b
+
     // Read parameters from 0xfffcc100
     movz x11, #0xc100
     movk x11, #0xfffc, lsl #16
@@ -84,10 +97,20 @@ next:
     movz w2, #0x7830
     movk w2, #0x0001, lsl #16
     str w2, [x1, #0x00]
-    // IDLE (wait tR)
-    movz w2, #0x3800
+    // IDLE + wait for command FIFO to drain, then wait >= 60us for NAND tR (nand_rb0 is unconnected)
+    movz w2, #0x38ff
     movk w2, #0x0003, lsl #16
     str w2, [x1, #0x00]
+    movz x8, #0x4000
+2:  ldr w5, [x1, #0x00]
+    lsr w5, w5, #22
+    and w5, w5, #0x1f
+    cbz w5, 3f
+    subs x8, x8, #1
+    b.ne 2b
+3:  movz x8, #0x8000
+4:  subs x8, x8, #1
+    b.ne 4b
 
     // ADL/ADH (base 0x00300000 / 0x00310000)
     and w15, w6, #0xffff

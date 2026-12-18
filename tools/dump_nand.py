@@ -235,6 +235,16 @@ def main():
             out_f.write(data)
             out_f.flush()
             os.fsync(out_f.fileno())
+            if cur_page == 0:
+                p0_head = data[:32]
+                if p0_head[4:] == b"\xff" * 28 or p0_head == b"\x00" * 32:
+                    print(
+                        f"    [!] WARNING: page 0 looks blank ({p0_head[:16].hex()}). "
+                        "Check NAND pin short is removed and run `sudo python3 tools/nand_diag.py`!",
+                        flush=True,
+                    )
+                else:
+                    print(f"    [OK] page 0 header: {p0_head[:16].hex()}", flush=True)
             cur_page += cnt
 
     elapsed = time.time() - t0
