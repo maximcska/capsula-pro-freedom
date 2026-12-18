@@ -93,7 +93,20 @@ def main():
     # 1. Generate a fresh ED25519 Dropbear host key locally if missing
     if not os.path.exists(args.hostkey):
         print(f"Generating new ED25519 Dropbear host key: {args.hostkey}")
-        subprocess.run(["qemu-aarch64-static", args.dropbear, "dropbearkey", "-t", "ed25519", "-f", args.hostkey], check=True)
+        x86_dropbear = os.path.join(REPO_ROOT, "local", "update-tool", "stock-root", "bin", "x86_64", "dropbearmulti")
+        native_key = shutil.which("dropbearkey")
+        qemu = shutil.which("qemu-aarch64-static") or shutil.which("qemu-aarch64")
+        if native_key:
+            subprocess.run([native_key, "-t", "ed25519", "-f", args.hostkey], check=True)
+        elif os.path.isfile(x86_dropbear) and os.access(x86_dropbear, os.X_OK):
+            subprocess.run([x86_dropbear, "dropbearkey", "-t", "ed25519", "-f", args.hostkey], check=True)
+        elif qemu:
+            subprocess.run([qemu, args.dropbear, "dropbearkey", "-t", "ed25519", "-f", args.hostkey], check=True)
+        else:
+            sys.exit(
+                "Cannot generate Dropbear host key: neither `dropbearkey`, x86_64 `dropbearmulti`, nor `qemu-aarch64(-static)` found.\n"
+                "Install e.g.: sudo apt install dropbear-bin   (or qemu-user-static)"
+            )
 
     # 2. Ensure static aarch64 ubiattach binary exists
     if not os.path.exists(args.ubiattach):

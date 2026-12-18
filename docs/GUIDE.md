@@ -8,8 +8,12 @@
 
 ## 0. Что понадобится
 
-### Оборудование
-- Хост-машина с **Linux (x86_64)**, `python3`, `libusb-1.0`, `openssl`, `dtc`, `qemu-user-static` (для генерации host-ключа Dropbear) и кросс-компилятором `aarch64-linux-musl-gcc`.
+### Оборудование и пакеты на хосте
+- Хост-машина с **Linux (x86_64)** и базовыми пакетами (Debian/Ubuntu):
+  ```bash
+  sudo apt install python3 libusb-1.0-0 openssl binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu device-tree-compiler dropbear-bin picocom
+  ```
+  *(Вместо `dropbear-bin` можно использовать `qemu-user-static`, если ключ генерируется через `aarch64` `dropbearmulti`.)*
 - Кабель USB для подключения к сервисному USB-порту платы колонки.
 - **Штатный блок питания колонки** *(важно: от USB колонка не питается!)*.
 - Доступ к локальной Wi-Fi сети, к которой подключена колонка, для входа по SSH после установки.
