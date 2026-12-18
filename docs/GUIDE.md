@@ -82,10 +82,10 @@ python3 tools/extract_tpl.py dumps/nand_full.bin local/extracted/tpl_clean.bin
 
 ## Шаг 3. Сборка 104-байтного трамплина `go_linux.bin`
 
-Соберите AArch64 трамплин передачи управления из U-Boot `go` в ядро Linux:
+Соберите AArch64 трамплин передачи управления из U-Boot `go` в ядро Linux (подойдёт системный `aarch64-linux-gnu-as` из `binutils-aarch64-linux-gnu` или `local/toolchain/bin/aarch64-linux-musl-as`):
 ```bash
-local/toolchain/bin/aarch64-linux-musl-as tools/go_linux.S -o /tmp/go_linux.o
-local/toolchain/bin/aarch64-linux-musl-objcopy -O binary /tmp/go_linux.o local/ramboot/go_linux.bin
+aarch64-linux-gnu-as tools/go_linux.S -o /tmp/go_linux.o
+aarch64-linux-gnu-objcopy -O binary /tmp/go_linux.o local/ramboot/go_linux.bin
 ls -l local/ramboot/go_linux.bin   # ровно 104 байта
 ```
 

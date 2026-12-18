@@ -8,6 +8,7 @@ Usage:
 import argparse
 import gzip
 import os
+import shutil
 import subprocess
 import sys
 
@@ -96,9 +97,19 @@ def main():
 
     # 2. Ensure static aarch64 ubiattach binary exists
     if not os.path.exists(args.ubiattach):
-        cc = os.path.join(REPO_ROOT, "local", "toolchain", "bin", "aarch64-linux-musl-gcc")
+        cc = None
+        for cand in [
+            os.path.join(REPO_ROOT, "local", "toolchain", "bin", "aarch64-linux-musl-gcc"),
+            shutil.which("aarch64-linux-musl-gcc"),
+            shutil.which("aarch64-linux-gnu-gcc"),
+        ]:
+            if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                cc = cand
+                break
+        if not cc:
+            sys.exit("No aarch64 cross-compiler found (install gcc-aarch64-linux-gnu or place musl toolchain in local/toolchain).")
         src = os.path.join(TOOLS_DIR, "ubiattach.c")
-        print(f"Cross-compiling {src} -> {args.ubiattach}")
+        print(f"Cross-compiling {src} -> {args.ubiattach} (using {cc})")
         subprocess.run([cc, "-O2", "-static", "-o", args.ubiattach, src], check=True)
 
     # 3. Build initramfs-nand.cpio.gz
@@ -152,7 +163,10 @@ def main():
     tmp_dts = os.path.join(args.out_dir, "pro-nand.generated.dts")
     dtb_path = os.path.join(args.out_dir, "pro-nand.dtb")
     open(tmp_dts, "w").write(dts_text)
-    subprocess.run([args.dtc, "-I", "dts", "-O", "dtb", "-o", dtb_path, tmp_dts], check=True)
+    dtc = args.dtc if (os.path.isfile(args.dtc) and os.access(args.dtc, os.X_OK)) else shutil.which("dtc")
+    if not dtc:
+        sys.exit("dtc not found (place in local/dtc or install device-tree-compiler).")
+    subprocess.run([dtc, "-I", "dts", "-O", "dtb", "-o", dtb_path, tmp_dts], check=True)
     print(f"Built {dtb_path}: {os.path.getsize(dtb_path)} bytes (initrd 0x{initrd_start:08x}..0x{initrd_end:08x})")
 
 

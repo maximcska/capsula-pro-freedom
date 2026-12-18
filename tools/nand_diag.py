@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Send NAND RESET (0xFF), READ STATUS (0x70), and READ ID (0x90) via NFC from EL3."""
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -16,12 +17,26 @@ import mkbl2
 TOOLCHAIN_BIN = os.path.join(REPO_ROOT, "local", "toolchain", "bin")
 
 
+def find_tool(names):
+    for name in names:
+        local_p = os.path.join(TOOLCHAIN_BIN, name)
+        if os.path.isfile(local_p) and os.access(local_p, os.X_OK):
+            return local_p
+        found = shutil.which(name)
+        if found:
+            return found
+    raise FileNotFoundError(
+        f"Cross-toolchain tool not found (tried {', '.join(names)} in {TOOLCHAIN_BIN} and PATH). "
+        "Install e.g. `sudo apt install binutils-aarch64-linux-gnu`."
+    )
+
+
 def main():
+    as_bin = find_tool(["aarch64-linux-musl-as", "aarch64-linux-gnu-as"])
+    objcopy_bin = find_tool(["aarch64-linux-musl-objcopy", "aarch64-linux-gnu-objcopy"])
     with tempfile.TemporaryDirectory() as td:
-        subprocess.run([os.path.join(TOOLCHAIN_BIN, "aarch64-linux-musl-as"),
-                        os.path.join(TOOLS_DIR, "nand_diag.S"), "-o", os.path.join(td, "d.o")], check=True)
-        subprocess.run([os.path.join(TOOLCHAIN_BIN, "aarch64-linux-musl-objcopy"),
-                        "-O", "binary", os.path.join(td, "d.o"), os.path.join(td, "d.bin")], check=True)
+        subprocess.run([as_bin, os.path.join(TOOLS_DIR, "nand_diag.S"), "-o", os.path.join(td, "d.o")], check=True)
+        subprocess.run([objcopy_bin, "-O", "binary", os.path.join(td, "d.o"), os.path.join(td, "d.bin")], check=True)
         img = mkbl2.build(open(os.path.join(td, "d.bin"), "rb").read())
 
     u = AmlUSB()

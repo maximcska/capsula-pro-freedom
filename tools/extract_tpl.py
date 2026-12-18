@@ -55,9 +55,39 @@ def main():
         if a != b or b != c:
             fixed_bits += bin((a ^ v) | (b ^ v) | (c ^ v)).count("1")
 
-    # Sanity check: FIP TOC magic 0xAA640001 at offset 0x10
+    # Sanity check: FIP TOC magic 0xAA640001 at offset 0x10; if shifted, auto-scan for FIP TOC copies
     if clean[0x10:0x14] != b"\x01\x00\x64\xaa":
-        sys.exit(f"Error: unexpected FIP TOC magic at 0x10: {clean[0x10:0x14].hex()}")
+        fip_sig = b"\x01\x00\x64\xaa\x78\x56\x34\x12"
+        with open(args.dump, "rb") as f:
+            head = f.read(40 * 1024 * 1024)
+        found_pages = []
+        pos = 0
+        while True:
+            idx = head.find(fip_sig, pos)
+            if idx < 0:
+                break
+            if idx % RAW_PAGE == 0x10:
+                found_pages.append(idx // RAW_PAGE)
+            pos = idx + 1
+        if len(found_pages) >= 3:
+            print(f"Note: FIP copies shifted from {COPY_START_PAGES} to {tuple(found_pages[:3])}; using detected pages.")
+            with open(args.dump, "rb") as f:
+                c0, c1, c2 = [read_deinterleaved_copy(f, p, TPL_PAGES) for p in found_pages[:3]]
+            clean = bytearray(len(c0))
+            fixed_bits = 0
+            for i in range(len(c0)):
+                a, b, c = c0[i], c1[i], c2[i]
+                v = (a & b) | (b & c) | (a & c)
+                clean[i] = v
+                if a != b or b != c:
+                    fixed_bits += bin((a ^ v) | (b ^ v) | (c ^ v)).count("1")
+        else:
+            p0 = head[:16].hex()
+            sys.exit(
+                f"Error: unexpected FIP TOC magic at 0x10: {clean[0x10:0x14].hex()} "
+                f"(page 0 starts with {p0}; found {len(found_pages)} FIP headers in first 40 MiB: {found_pages}).\n"
+                "Check that the NAND pin short was removed before dumping, or run `sudo python3 tools/nand_diag.py`."
+            )
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "wb") as out:
