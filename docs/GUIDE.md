@@ -19,6 +19,8 @@
 - Доступ к локальной Wi-Fi сети, к которой подключена колонка, для входа по SSH после установки.
 
 ### Локальные бинарные файлы (размещаются в `local/`, не входят в git)
+
+**1. Нужно заранее положить в `local/`** *(общие бинарники Amlogic A113D / AXG — подходят от комплекта для VK Capsula Mini)*:
 ```
 local/
 ├── bootrom/
@@ -27,14 +29,19 @@ local/
 ├── update-tool/
 │   ├── update                       # Вендорский Amlogic USB CLI (x86_64)
 │   └── stock-root/
-│       ├── bin/x86_64/              # Shared-библиотеки для update (LD_LIBRARY_PATH)
+│       ├── bin/x86_64/              # Shared-библиотеки libusb для update (LD_LIBRARY_PATH)
 │       └── bin/aarch64/dropbearmulti # Статический aarch64 Dropbear (v2026.94+)
 ├── ramboot/
-│   ├── Image                        # RAM-ядро Linux 6.18.x (aarch64, с драйвером meson-nand + USB ACM)
+│   ├── Image                        # RAM-ядро Linux 6.18.x (aarch64, meson-nand + USB CDC ACM)
 │   └── initramfs.cpio.gz            # Базовый initramfs с USB CDC ACM консолью (/capsula-ram-init)
-├── toolchain/                       # aarch64-linux-musl-cross
-└── dtc                              # Device Tree Compiler (или системный /usr/bin/dtc)
+└── dtc                              # Опционально (если нет системного /usr/bin/dtc)
 ```
+
+**2. Создаётся автоматически по ходу гайда** *(заранее искать НЕ нужно)*:
+- `dumps/nand_full.bin` / `dumps/nand_tpl.bin` — ваш собственный сырой бэкап NAND (Шаг 2);
+- `local/extracted/tpl_clean.bin` — извлекается из вашего дампа скриптом `tools/extract_tpl.py` (Шаг 2);
+- `local/ramboot/go_linux.bin`, `dropbear_ed25519_host_key`, `ubiattach`, `initramfs-nand.cpio.gz`, `pro-nand.dtb` — собираются скриптами (Шаги 3–4).
+- Отдельный `local/toolchain` не обязателен — все скрипты автоматически используют системные `aarch64-linux-gnu-as/gcc/objcopy` из `PATH`.
 
 ---
 
@@ -51,27 +58,34 @@ local/
    ```
    identify: 030100000001000f
    ```
-   > **Важно:** после физического замыкания следите за чистотой выводов NAND. Следы флюса/нагара на линии `I/O5` (пин 42) вызывают искажённый `READ_ID` (`98dc900656160800` вместо `98dc902676160800`) и отказ загрузки с NAND. Для проверки шины есть утилита `sudo python3 tools/nand_diag.py`.
+5. Убедитесь, что замыкание с NAND снято и шина чистая (нет флюса/коротыша на `I/O5`):
+   ```bash
+   sudo python3 tools/nand_diag.py
+   ```
+   Ожидаемый вывод: `marker = 0x11223344`, `status = 0x000000e0`, `READ_ID (0x90): 98dc902676160800`.
+   > **Важно:** если `READ_ID` искажён (`98dc900656160800` или `ffffffffffffffff`), аккуратно очистите контакты NAND спиртом/ватной палочкой и убедитесь, что перемычка снята.
 
 ---
 
 ## Шаг 2. Снятие полного бэкапа NAND и извлечение `tpl_clean.bin`
 
-Перед любыми операциями **обязательно** снимите и сохраните полный сырой дамп NAND (131 072 страницы × 4352 Б ≈ 544 МиБ; `tools/dump_nand.py` автоматически собирает `tools/nanddump.S` в `@AML`-образ, читает страницы чанками в DRAM, проверяет маркер `0xdeadbeef` и выгружает на хост):
+Перед любыми операциями **обязательно** снимите и сохраните полный сырой дамп NAND (131 072 страницы × 4352 Б ≈ 544 МиБ; `tools/dump_nand.py` автоматически собирает `tools/nanddump.S` в `@AML`-образ, делает `NAND RESET (0xFF)`, ждёт `tR` на каждой странице, проверяет маркер `0xdeadbeef` и заголовок `page 0`):
 
 ```bash
 # Полный сырой дамп всего чипа NAND (512 МиБ + OOB/ECC):
-sudo python3 tools/dump_nand.py -o dumps/nand_full.bin
+sudo python3 tools/dump_nand.py --chunk-pages 2048 -o dumps/nand_full.bin
 
-# Если процесс прервался — продолжить с последнего сохранённого чанка:
-sudo python3 tools/dump_nand.py --resume -o dumps/nand_full.bin
+# Если процесс прервался по USB (err=-1) — передёрните питание+USB обратно в BootROM и продолжите:
+sudo python3 tools/dump_nand.py --resume --chunk-pages 2048 -o dumps/nand_full.bin
 ```
 
-> **Быстрый старт (только `bootloader + reserved + tpl`):** если сначала хочется быстро вытащить `tpl_clean.bin` (25.5 МиБ, 1 проход) и уже затем снять полный пораздельный бэкап `mtd0..mtd8` из RAM-Linux (в нём ничего не пишется в NAND), можно выполнить:
+> **Совет по стабильности USB:** используйте задний **USB 2.0** порт материнской платы (без хабов) и `--chunk-pages 2048` (~8.5 МиБ на чанк) — так реже случаются обрывы `LIBUSB_ERROR_IO (err=-1)`. После первого чанка скрипт сразу напечатает `[OK] page 0 header: ca526e0f...`.
+>
+> **Быстрый тест / быстрый старт (`--tpl-only`):** чтобы за ~25 секунд проверить дамп и сразу получить `tpl_clean.bin` (25.5 МиБ, 1 проход):
 > ```bash
 > sudo python3 tools/dump_nand.py --tpl-only -o dumps/nand_tpl.bin
 > ```
-> Выгрузка из DRAM идёт напрямую через высокоскоростной BootROM USB Bulk IN (`0x12` + `EP 0x81`, реализовано в `tools/amlusb.py`) со сверкой начала/конца каждого чанка по EP0 — внешний бинарник `update` для снятия дампа не требуется.
+> Выгрузка из DRAM идёт напрямую через нативный BootROM USB Bulk IN (`0x12` + `EP 0x81` в `tools/amlusb.py`) со сверкой начала/конца каждого чанка по EP0 — внешний бинарник `update` для снятия дампа не требуется.
 
 Извлеките 100% чистый вендорский FIP (`BL30 + BL31 + U-Boot 2015.01`) голосованием 2-из-3 по трём резервным копиям раздела `tpl` (страницы 4096, 4608, 5632):
 ```bash
@@ -123,18 +137,18 @@ sudo python3 tools/go_nand.py
 4. U-Boot выполнит `echo; dcache off; icache off; go 0x02500000`.
 5. На хосте появится USB-консоль **`/dev/ttyACM0`** с root-шеллом (`uid=0`), и скрипт выведет `/proc/mtd`.
 
-Убедитесь, что в `/proc/mtd` видны все 9 разделов (`mtd0 bootloader` .. `mtd8 data`) с `erasesize = 00040000` (256 КиБ).
+Убедитесь, что в `/proc/mtd` **на колонке** (в выводе `go_nand.py` или внутри `sudo picocom -b 115200 /dev/ttyACM0`, **не на вашем ПК!**) видны все 9 разделов (`mtd0 bootloader` .. `mtd8 data`) с `erasesize = 00040000` (256 КиБ).
+*(Если в `/proc/mtd` всего 2 раздела `"BIOS"` / `"BIOS1"` — вы смотрите `/proc/mtd` на своём ПК, а не в `picocom` на колонке!)*
 
 > **ОБЯЗАТЕЛЬНАЯ ПРОВЕРКА БЕЗОПАСНОСТИ ПЕРЕД ЗАПИСЬЮ:**
-> Перед выполнением `ubiattach` проверьте на колонке (через `/dev/ttyACM0`):
+> Подключитесь к колонке (`sudo picocom -b 115200 /dev/ttyACM0`, нажмите Enter → появится приглашение `~ #`) и выполните **внутри колонки**:
 > ```sh
 > /bin/busybox dmesg | /bin/busybox grep -iE "nand|mtd|ecc|bad"
 > /bin/busybox cat /proc/mtd
 > ```
 > **НЕ монтируйте и НЕ пишите в `mtd8`, если:**
 > - модель/ID NAND отличается от `Toshiba/Kioxia TC58NVG2S0H` (`98dc902676160800`, 512 МиБ, `erasesize = 00040000`);
-> - в `dmesg` сыпятся ошибки `ECC failed` или десятки ложных `bad blocks` (признак другой ECC-геометрии или грязного контакта `I/O5`);
-> - вы не проверили разметку разделов по собственному `vendor.dtb` из снятого дампа NAND (таблица в `dts/pro-nand.dts` жёстко задана под 512 МиБ `data @ 0x12800000`).
+> - в `dmesg` сыпятся ошибки `ECC failed` или десятки ложных `bad blocks` (единичные `Bad eraseblock` в `0..40` — это нормальные маркеры Amlogic в `bootloader`/`reserved`, а 1–10 заводских bad-блоков по чипу — норма для SLC NAND).
 >
 > При несовпадении просто обесточьте колонку — до `ubiattach` на флешку не записано ни одного байта.
 
@@ -142,17 +156,46 @@ sudo python3 tools/go_nand.py
 
 ## Шаг 6. Установка Dropbear SSH в `/data/overlay/upper`
 
-Подключитесь к консоли (например, `sudo picocom -b 115200 /dev/ttyACM0`) и выполните на колонке:
+Все команды этого шага выполняются **внутри консоли колонки** (`~ #` в `sudo picocom -b 115200 /dev/ttyACM0`):
 
 > Внутри `initramfs-nand` апплеты BusyBox без симлинков вызываются через `/bin/busybox <команда>`.
 
+### 6.1. Подключение `data` (`mtd8`) и учёт сдвига от заводских bad-блоков
+
+Попробуйте подключить `mtd8`:
 ```sh
-# 1. Подключаем раздел data (mtd8) как UBI и монтируем UBIFS
 /sbin/ubiattach 8 0
+```
+- Если вывело **`Attached mtd8 -> ubi0`** — переходите сразу к п. 6.2.
+- Если вывело **`UBI_IOCATT: Invalid argument`** — **ничего не сломалось!** Это сработала защита UBI. Проверьте причину:
+  ```sh
+  /bin/busybox dmesg | /bin/busybox tail -n 20
+  ```
+  Если видите строку вида:
+  ```
+  ubi0 error: ubi_attach: bad image sequence number XXXXX in PEB N, expected YYYYY
+  ```
+  — это значит, что на вашем чипе до `data` (в `boot_a..system_b`) есть **`N` заводских bad-блоков**. Штатный драйвер Amlogic (`amlnf`) при разметке пропускает их, сдвигая начало `data` вперёд на `N × 256 КиБ` (`N × 0x40000`), из-за чего `PEB 0..(N-1)` в `mtd8` — это хвост `system_b`, а настоящий `data` начинается с **`PEB N`**.
+
+  1. Проверьте границу (в `PEB 0..(N-1)` один `image_seq` по смещению `0x18`, а начиная с `PEB N` — другой):
+     ```sh
+     for i in 0 1 2 3 4 5 6 7 8 9; do
+       echo "=== PEB $i ==="
+       /bin/busybox dd if=/dev/mtd8 bs=262144 skip=$i count=1 2>/dev/null | /bin/busybox hexdump -C -n 32
+     done
+     ```
+  2. Выйдите из `picocom` (`Ctrl+A`, затем `Ctrl+X`), на ПК пересоберите `pro-nand.dtb` со сдвигом `--data-shift-blocks N` (подставьте ваш `N`, например `5`):
+     ```bash
+     python3 tools/build_nand_ramboot.py --password-hash "$HASH" --data-shift-blocks N
+     ```
+  3. Перезагрузите колонку в BootROM (передёрните БП + USB), повторите Шаг 5 (`sudo python3 tools/go_nand.py`) и снова откройте `picocom` — теперь `/sbin/ubiattach 8 0` сразу выдаст `Attached mtd8 -> ubi0`.
+
+### 6.2. Копирование 5 файлов в `/data/overlay/upper` и чистое размонтирование
+
+```sh
+# 1. Монтируем UBIFS и проверяем структуру OverlayFS
 /bin/busybox mkdir -p /mnt
 /bin/busybox mount -t ubifs /dev/ubi0_0 /mnt
-
-# 2. Проверяем структуру OverlayFS
 /bin/busybox ls -la /mnt /mnt/overlay
 
 # 3. Устанавливаем 5 файлов ТОЛЬКО в верхний слой OverlayFS

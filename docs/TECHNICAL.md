@@ -74,10 +74,12 @@
 
 ---
 
-## 5. Почему `pro-nand.dts` удаляет `nand_rb0` и помечает `mtd0..mtd5` как `read-only`
+## 5. Почему `pro-nand.dts` удаляет `nand_rb0`, помечает `mtd0..mtd7` как `read-only` и учитывает сдвиг от bad-блоков
 
 - **Особенность платы `nand_norb_mod`**: в `vendor.dts` у контроллера NAND включён режим без пина Ready/Busy (`nand_rb0`). Если оставить `nand_rb0` в pinctrl mainline-ядра, драйвер `meson-nand` некорректно опрашивает готовность чипа. Удаление `"nand_rb0"` из `pinctrl` полностью решает проблему.
-- **Защита критических разделов**: в `dts/pro-nand.dts` разделы `bootloader`, `reserved`, `tpl`, `misc`, `boot_a`, `boot_b` намеренно помечены флагом `read-only;` — случайная команда в RAM-Linux не сможет повредить загрузчик или ядро.
+- **Тайминги `tools/nanddump.S` без `nand_rb0`**: поскольку линия `R/B#` не разведена, EL3-дампер сначала шлёт `NAND RESET (0xFF)` + ~5 мс (сброс возможного зависшего состояния после замыкания пина при входе в BootROM), а после каждой команды `READSTART (0x30)` дожидается опустошения FIFO и выдерживает задержку `tR` (~60–100 мкс, выше паспортных 25–50 мкс для `TC58NVG2S0H`) перед `N2M` DMA.
+- **Защита критических разделов**: в `dts/pro-nand.dts` все системные разделы (`bootloader`, `reserved`, `tpl`, `misc`, `boot_a`, `boot_b`, `system_a`, `system_b`) помечены флагом `read-only;` — запись в RAM-Linux физически разрешена только в `mtd8` (`data`).
+- **Сдвиг начала `data` из-за заводских bad-блоков (`amlnf` vs `fixed-partitions`)**: вендорский драйвер Amlogic `amlnf` выделяет разделы последовательно с пропуском bad-блоков. Если на конкретном чипе NAND в разделах `boot_a..system_b` есть `N` заводских bad-блоков, реальное начало `data` сдвигается вперёд на `N × 256 КиБ` (`0x12800000 + N * 0x40000`). В этом случае `ubiattach` безопасно отклоняет монтирование с `bad image sequence number in PEB N`, а флаг `--data-shift-blocks N` в `tools/build_nand_ramboot.py` автоматически корректирует границу `system_b`/`data` в генерируемом DTB.
 - **Минимальный `ubiattach` (`tools/ubiattach.c`)**: в базовом BusyBox `initramfs` отсутствует `ubiattach`. Вместо сборки тяжёлого `mtd-utils` написан 40-строчный статический aarch64 бинарник, вызывающий `ioctl(/dev/ubi_ctrl, UBI_IOCATT / UBI_IOCDET)` напрямую.
 
 ---

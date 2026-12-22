@@ -86,6 +86,12 @@ def main():
     ap.add_argument("--dts", default=os.path.join(REPO_ROOT, "dts", "pro-nand.dts"))
     ap.add_argument("--dtc", default=os.path.join(REPO_ROOT, "local", "dtc"))
     ap.add_argument("--out-dir", default=os.path.join(REPO_ROOT, "local", "ramboot"))
+    ap.add_argument(
+        "--data-shift-blocks",
+        type=int,
+        default=0,
+        help="Shift mtd8 (data) start forward by N*256 KiB (0x40000) to match Amlogic amlnf skip of N factory bad blocks in boot_a..system_b",
+    )
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -165,13 +171,40 @@ def main():
     open(initrd_path, "wb").write(gz_bytes)
     print(f"Built {initrd_path}: {len(gz_bytes)} bytes ({len(entries)} entries)")
 
-    # 4. Update linux,initrd-end in DTS and compile pro-nand.dtb
+    # 4. Update linux,initrd-end (and optional bad-block data shift) in DTS and compile pro-nand.dtb
     initrd_start = 0x03000000
     initrd_end = initrd_start + len(gz_bytes)
     dts_text = open(args.dts, "r").read()
     import re
     dts_text = re.sub(r"linux,initrd-start = <0x[0-9a-fA-F]+>;", f"linux,initrd-start = <0x{initrd_start:08x}>;", dts_text)
     dts_text = re.sub(r"linux,initrd-end = <0x[0-9a-fA-F]+>;", f"linux,initrd-end = <0x{initrd_end:08x}>;", dts_text)
+
+    if args.data_shift_blocks < 0 or args.data_shift_blocks > 64:
+        sys.exit("--data-shift-blocks must be between 0 and 64")
+    if args.data_shift_blocks > 0:
+        shift = args.data_shift_blocks * 0x40000
+        sysb_sz = 0x7800000 + shift
+        data_off = 0x12800000 + shift
+        data_sz = 0xD800000 - shift
+        assert data_off + data_sz == 0x20000000
+        dts_text, n1 = re.subn(
+            r"(label = \"system_b\";\s*reg = <0xb000000 )0x7800000(>;)",
+            rf"\g<1>0x{sysb_sz:x}\g<2>",
+            dts_text,
+            count=1,
+        )
+        dts_text, n2 = re.subn(
+            r"partition@12800000(\s*\{\s*label = \"data\";\s*reg = <)0x12800000 0xd800000(>;)",
+            rf"partition@{data_off:x}\g<1>0x{data_off:x} 0x{data_sz:x}\g<2>",
+            dts_text,
+            count=1,
+        )
+        if n1 != 1 or n2 != 1:
+            sys.exit(f"Failed to apply --data-shift-blocks={args.data_shift_blocks} to {args.dts} (n1={n1}, n2={n2})")
+        print(
+            f"Applied --data-shift-blocks={args.data_shift_blocks} (+0x{shift:x}): "
+            f"system_b size=0x{sysb_sz:x}, data=0x{data_off:x}..0x20000000 (size=0x{data_sz:x})"
+        )
 
     tmp_dts = os.path.join(args.out_dir, "pro-nand.generated.dts")
     dtb_path = os.path.join(args.out_dir, "pro-nand.dtb")
